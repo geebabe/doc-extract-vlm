@@ -40,7 +40,7 @@ class CorrectionMetadata:
 import json
 
 def extract_ocr_text(ocr_context: str) -> List[str]:
-    """Parse OCR context into list of text strings."""
+    """Parse OCR context into list of NFC-normalized text strings."""
     lines = ocr_context.strip().split('\n')
     texts = []
     for line in lines:
@@ -48,7 +48,7 @@ def extract_ocr_text(ocr_context: str) -> List[str]:
             # Format: {"t": "text", "b": [x1, y1, x2, y2]}
             data = json.loads(line)
             if 't' in data:
-                text = data['t'].strip()
+                text = unicodedata.normalize("NFC", data['t'].strip())
                 if text:
                     texts.append(text)
         except Exception:
@@ -173,14 +173,20 @@ def validate_field_value(field_name: str, value: Any, ocr_texts: List[str]) -> T
                 # Value absent from all OCR lines — likely hallucination
                 logger.warning(f"ID field '{field_name}': VLM value {value_str!r} not found in OCR, flagging")
 
+    # Date normalization
+    elif any(x in field_name.lower() for x in ['date', 'dob', 'issue', 'expire', 'expiry']):
+        norm_date = normalize_date(value_str)
+        if norm_date and norm_date != value_str:
+            corrected_value = norm_date
+            correction_info = {"type": "date_normalization", "original": value_str, "normalized": norm_date}
+
     # Tax code validation
     elif 'tax' in field_name.lower() or 'mst' in field_name.lower():
         normalized = normalize_number(value_str)
         if is_tax_code(normalized):
             match = fuzzy_match(normalized, ocr_texts, threshold=0.8)
-            if match:
-                corrected_value = match[0]
-                correction_info = {"type": "tax_code_match", "original": value_str, "ocr_match": match[0]}
+            if match and match[0] != value_str:
+                correction_info = {"type": "tax_code_flag", "original": value_str, "ocr_match": match[0]}
 
     # Currency/amount normalization
     elif any(x in field_name.lower() for x in ['amount', 'price', 'total', 'currency']):
@@ -194,16 +200,23 @@ def validate_field_value(field_name: str, value: Any, ocr_texts: List[str]) -> T
         if len(value_str) > 2:
             match = fuzzy_match(value_str, ocr_texts, threshold=0.95)
             if match and match[1] >= 0.95:
-                # Near-exact OCR match — safe to adopt the OCR spelling
                 if match[0] != value_str:
-                    corrected_value = match[0]
-                    correction_info = {"type": "fuzzy_correction", "original": value_str, "ocr_match": match[0], "confidence": match[1]}
+                    # Treat OCR as a flag, not a correction
+                    correction_info = {"type": "fuzzy_flag", "original": value_str, "ocr_match": match[0], "confidence": match[1]}
             elif not match:
                 logger.debug(f"Field '{field_name}': VLM value {value_str!r} not found in OCR")
 
+    # Guarantee canonical NFC normalization for string fields
+    if isinstance(corrected_value, str):
+        corrected_value = unicodedata.normalize("NFC", corrected_value)
+
     # Return corrected value in original format
     if isinstance(value, dict) and 'value' in value:
-        return {**value, 'value': corrected_value}, correction_info
+        val = value['value']
+        if isinstance(val, str):
+            val = unicodedata.normalize("NFC", val)
+        val = corrected_value if isinstance(corrected_value, str) else val
+        return {**value, 'value': val}, correction_info
     return corrected_value, correction_info
 
 

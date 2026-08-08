@@ -13,8 +13,8 @@ class Settings(BaseSettings):
     # Disabled by default: these sub-models use oneDNN kernels that require
     # input dimensions to be multiples of 32/64 and cause segfaults / broadcast
     # dimension mismatches on CPU with arbitrary image sizes.
-    OCR_USE_DOC_ORIENTATION_CLASSIFY: bool = False
-    OCR_USE_DOC_UNWARPING: bool = False
+    OCR_USE_DOC_ORIENTATION_CLASSIFY: bool = True
+    OCR_USE_DOC_UNWARPING: bool = True
     OCR_USE_TEXTLINE_ORIENTATION: bool = True
     OCR_TEXT_REC_SCORE_THRESH: float = 0.5
 
@@ -40,5 +40,6 @@ class Settings(BaseSettings):
     
     class Config:
         env_file = ".env"
+        extra = "ignore"
 
 settings = Settings()
