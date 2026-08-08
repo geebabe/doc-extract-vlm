@@ -1,7 +1,6 @@
 'use client';
 
 import { useState, useCallback, useEffect } from 'react';
-import ImageUploader from '@/components/ImageUploader';
 import DocumentTypeSelector from '@/components/DocumentTypeSelector';
 import ImageCanvas from '@/components/ImageCanvas';
 import ExtractedFieldsPanel from '@/components/ExtractedFieldsPanel';
@@ -9,6 +8,7 @@ import SplitView from '@/components/SplitView';
 import dynamic from 'next/dynamic';
 
 const PdfPreview = dynamic(() => import('@/components/PdfPreview'), { ssr: false });
+const ImageUploader = dynamic(() => import('@/components/ImageUploader'), { ssr: false });
 import { SkeletonPanel, SkeletonImage } from '@/components/SkeletonLoader';
 import { useOCRExtraction } from '@/hooks/useOCRExtraction';
 import { useBboxHighlight } from '@/hooks/useBboxHighlight';
@@ -31,6 +31,9 @@ export default function ExtractPage() {
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [isPdf, setIsPdf] = useState(false);
   const [docType, setDocType] = useState<DocumentType>('others');
+  const [customSchema, setCustomSchema] = useState<string>(
+    '{\n  "hospital_name": "Name of hospital or clinic",\n  "total_amount": "Final billed total amount"\n}'
+  );
 
   const { loading, error, result, extract, reset } = useOCRExtraction();
   const { activeFieldKey, setActiveFieldKey, clearHighlight } = useBboxHighlight();
@@ -53,7 +56,7 @@ export default function ExtractPage() {
   const handleExtract = async () => {
     if (!uploadedFile) return;
     clearHighlight();
-    await extract(uploadedFile, docType);
+    await extract(uploadedFile, docType, docType === 'custom' ? customSchema : undefined);
   };
 
   const handleClear = useCallback(() => {
@@ -106,7 +109,13 @@ export default function ExtractPage() {
 
             <ImageUploader onFileSelected={handleFileSelected} disabled={loading} />
 
-            <DocumentTypeSelector value={docType} onChange={setDocType} disabled={loading} />
+            <DocumentTypeSelector
+              value={docType}
+              onChange={setDocType}
+              customSchema={customSchema}
+              onCustomSchemaChange={setCustomSchema}
+              disabled={loading}
+            />
 
             {/* Extract button */}
             <button

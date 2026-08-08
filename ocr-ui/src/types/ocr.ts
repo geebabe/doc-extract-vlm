@@ -1,4 +1,4 @@
-export type DocumentType = 'id_card' | 'invoice' | 'others';
+export type DocumentType = 'id_card' | 'invoice' | 'others' | 'custom';
 
 export interface BBoxField {
   value: string | number | null;

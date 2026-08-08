@@ -1,6 +1,11 @@
 'use client';
 
 import { useRef, useState, useCallback } from 'react';
+import { Document, Page, pdfjs } from 'react-pdf';
+import 'react-pdf/dist/Page/AnnotationLayer.css';
+import 'react-pdf/dist/Page/TextLayer.css';
+
+pdfjs.GlobalWorkerOptions.workerSrc = `//unpkg.com/pdfjs-dist@${pdfjs.version}/build/pdf.worker.min.js`;
 
 interface ImageUploaderProps {
   onFileSelected: (file: File, previewUrl: string, isPdf: boolean) => void;
@@ -21,6 +26,14 @@ export default function ImageUploader({ onFileSelected, disabled = false }: Imag
   const [dragging, setDragging] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [isPdf, setIsPdf] = useState(false);
+  const [numPages, setNumPages] = useState<number | null>(null);
+  const [pageNumber, setPageNumber] = useState<number>(1);
+
+  const onDocumentLoadSuccess = useCallback(({ numPages }: { numPages: number }) => {
+    setNumPages(numPages);
+    setPageNumber(1); // Reset to first page on new document load
+  }, []);
 
   const handleFile = useCallback((file: File) => {
     setError(null);
@@ -34,10 +47,11 @@ export default function ImageUploader({ onFileSelected, disabled = false }: Imag
       return;
     }
 
-    const isPdf = file.type === 'application/pdf';
+    const fileIsPdf = file.type === 'application/pdf';
     const previewUrl = URL.createObjectURL(file);
     setSelectedFile(file);
-    onFileSelected(file, previewUrl, isPdf);
+    setIsPdf(fileIsPdf);
+    onFileSelected(file, previewUrl, fileIsPdf);
   }, [onFileSelected]);
 
   const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -86,13 +100,26 @@ export default function ImageUploader({ onFileSelected, disabled = false }: Imag
           disabled={disabled}
         />
 
-        {/* Icon */}
-        <div className={`w-14 h-14 rounded-2xl flex items-center justify-center transition-colors duration-200 ${dragging ? 'bg-indigo-500/30' : 'bg-indigo-500/15'}`}>
-          <svg className="w-7 h-7 text-indigo-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2}
-              d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12" />
-          </svg>
-        </div>
+        {/* Icon or PDF Preview */}
+        {isPdf && selectedFile ? (
+          <div className="w-full max-w-sm h-48 flex items-center justify-center bg-gray-900 rounded-lg overflow-hidden">
+            <Document
+              file={selectedFile}
+              onLoadSuccess={onDocumentLoadSuccess}
+              onLoadError={(error) => setError(`Failed to load PDF: ${error.message}`)}
+              loading="Loading PDF..."
+            >
+              <Page pageNumber={pageNumber} width={300} />
+            </Document>
+          </div>
+        ) : (
+          <div className={`w-14 h-14 rounded-2xl flex items-center justify-center transition-colors duration-200 ${dragging ? 'bg-indigo-500/30' : 'bg-indigo-500/15'}`}>
+            <svg className="w-7 h-7 text-indigo-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2}
+                d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12" />
+            </svg>
+          </div>
+        )}
 
         <div className="text-center">
           <p className="text-sm font-semibold text-white/80">
@@ -100,6 +127,27 @@ export default function ImageUploader({ onFileSelected, disabled = false }: Imag
           </p>
           <p className="text-xs text-white/35 mt-1">JPEG · PNG · WEBP · PDF &nbsp;·&nbsp; Max {MAX_SIZE_MB} MB</p>
         </div>
+
+        {/* PDF Page Navigation */}
+        {isPdf && numPages && (
+          <div className="flex items-center gap-2 text-xs text-white/60">
+            <button
+              onClick={(e) => { e.stopPropagation(); setPageNumber(prev => Math.max(1, prev - 1)); }}
+              disabled={pageNumber <= 1}
+              className="px-2 py-1 rounded-md bg-white/5 hover:bg-white/10 disabled:opacity-30 disabled:pointer-events-none"
+            >
+              Prev
+            </button>
+            <span>Page {pageNumber} of {numPages}</span>
+            <button
+              onClick={(e) => { e.stopPropagation(); setPageNumber(prev => Math.min(numPages, prev + 1)); }}
+              disabled={pageNumber >= numPages}
+              className="px-2 py-1 rounded-md bg-white/5 hover:bg-white/10 disabled:opacity-30 disabled:pointer-events-none"
+            >
+              Next
+            </button>
+          </div>
+        )}
 
         {/* Selected file info badge */}
         {selectedFile && !error && (

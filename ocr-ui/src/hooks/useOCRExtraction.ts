@@ -8,7 +8,7 @@ interface UseOCRExtractionReturn {
   loading: boolean;
   error: string | null;
   result: OCRResponse | null;
-  extract: (file: File, docType: DocumentType) => Promise<void>;
+  extract: (file: File, docType: DocumentType, customSchemaJson?: string) => Promise<void>;
   reset: () => void;
 }
 
@@ -17,11 +17,11 @@ export function useOCRExtraction(): UseOCRExtractionReturn {
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<OCRResponse | null>(null);
 
-  const extract = useCallback(async (file: File, docType: DocumentType) => {
+  const extract = useCallback(async (file: File, docType: DocumentType, customSchemaJson?: string) => {
     setLoading(true);
     setError(null);
     try {
-      const res = await extractOCR(file, docType);
+      const res = await extractOCR(file, docType, customSchemaJson);
       setResult(res);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unknown error occurred');

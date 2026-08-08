@@ -6,14 +6,19 @@ const ENDPOINT_MAP: Record<DocumentType, string> = {
   id_card: '/extract/id_card/file',
   invoice: '/extract/invoice/file',
   others: '/extract/others/file',
+  custom: '/extract/custom/file',
 };
 
 export async function extractOCR(
   file: File,
-  docType: DocumentType
+  docType: DocumentType,
+  customSchemaJson?: string
 ): Promise<OCRResponse> {
   const formData = new FormData();
   formData.append('file', file);
+  if (docType === 'custom' && customSchemaJson) {
+    formData.append('custom_schema', customSchemaJson);
+  }
 
   const endpoint = ENDPOINT_MAP[docType];
   const url = `${API_BASE_URL}${endpoint}`;
