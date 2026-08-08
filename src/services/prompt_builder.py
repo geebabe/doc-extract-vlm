@@ -185,6 +185,69 @@ class PromptConfig:
     user_prompt: str
 
 
+FEW_SHOT_INVOICE = """
+=== FEW-SHOT EXAMPLE ===
+Input: An invoice image
+Output:
+{
+  "invoice_number": {"value": "0001234", "bounding_box": [750, 100, 900, 120]},
+  "invoice_date": {"value": "15/03/2024", "bounding_box": [750, 130, 900, 150]},
+  "vendor": {
+    "name": {"value": "CÔNG TY TNHH ABC", "bounding_box": [100, 100, 400, 120]},
+    "address": {"value": "123 Đường XYZ, Quận 1, TP.HCM", "bounding_box": [100, 130, 400, 150]},
+    "tax_code": {"value": "0123456789", "bounding_box": [100, 160, 250, 180]},
+    "phone": {"value": "028 3812 3456", "bounding_box": [100, 190, 250, 210]}
+  },
+  "items": [
+    {
+      "description": {"value": "Máy tính xách tay", "bounding_box": [100, 300, 300, 320]},
+      "quantity": {"value": "1", "bounding_box": [400, 300, 420, 320]},
+      "unit_price": {"value": "20.000.000", "bounding_box": [500, 300, 600, 320]},
+      "total_amount": {"value": "20.000.000", "bounding_box": [700, 300, 800, 320]}
+    }
+  ],
+  "total_amount": {"value": "22.000.000", "bounding_box": [700, 400, 800, 420]},
+  "currency": {"value": "VND", "bounding_box": [810, 400, 850, 420]}
+}
+========================
+"""
+
+FEW_SHOT_ID_FRONT = """
+=== FEW-SHOT EXAMPLE ===
+Input: A front-side CCCD image
+Output:
+{
+  "id_number": {"value": "079090123456", "bounding_box": [300, 250, 600, 300]},
+  "full_name": {"value": "NGUYỄN VĂN A", "bounding_box": [300, 350, 650, 400]},
+  "date_of_birth": {"value": "01/01/1990", "bounding_box": [300, 450, 500, 480]},
+  "gender": {"value": "Nam", "bounding_box": [300, 500, 400, 530]},
+  "nationality": {"value": "Việt Nam", "bounding_box": [500, 500, 700, 530]},
+  "place_of_origin": {"value": "Phường 1, Quận 1, TP. Hồ Chí Minh", "bounding_box": [300, 580, 800, 630]},
+  "place_of_residence": {"value": "123 Lê Lợi, Phường Bến Nghé, Quận 1, TP. Hồ Chí Minh", "bounding_box": [300, 680, 800, 750]},
+  "expiry_date": {"value": "01/01/2030", "bounding_box": [150, 850, 350, 880]}
+}
+========================
+"""
+
+FEW_SHOT_ID_BACK = """
+=== FEW-SHOT EXAMPLE ===
+Input: A back-side CCCD image
+Output:
+{
+  "id_number": {"value": "079090123456", "bounding_box": [100, 750, 400, 780]},
+  "full_name": {"value": "NGUYỄN VĂN A", "bounding_box": [100, 800, 600, 830]},
+  "date_of_birth": {"value": "01/01/1990", "bounding_box": [100, 850, 300, 880]},
+  "gender": {"value": "Nam", "bounding_box": [400, 850, 500, 880]},
+  "nationality": {"value": "Việt Nam", "bounding_box": [600, 850, 800, 880]},
+  "expiry_date": {"value": "01/01/2030", "bounding_box": [100, 900, 300, 930]},
+  "place_of_residence": {"value": null, "bounding_box": null},
+  "issue_date": {"value": "01/01/2021", "bounding_box": [600, 400, 800, 430]},
+  "issue_place": {"value": "CỤC TRƯỞNG CỤC CẢNH SÁT QUẢN LÝ HÀNH CHÍNH VỀ TRẬT TỰ XÃ HỘI", "bounding_box": [500, 450, 900, 550]}
+}
+========================
+"""
+
+
 def _make_prompt_configs() -> dict[str, "PromptConfig"]:
     from src.schemas.invoice import InvoiceExtraction
     from src.schemas.id_card import IDCardFront, IDCardBack
@@ -194,17 +257,17 @@ def _make_prompt_configs() -> dict[str, "PromptConfig"]:
         "invoice": PromptConfig(
             role_description="You are a strict invoice data extraction engine used to build structured datasets.\nYour output will be used to extract critical business information, so accuracy is essential.",
             field_definitions=_build_field_defs_block(InvoiceExtraction, _INVOICE_SPECIAL_RULES),
-            user_prompt="Extract structured invoice data from this image following the schema and rules above.",
+            user_prompt=f"Extract structured invoice data from this image following the schema and rules above.\n\n{FEW_SHOT_INVOICE}",
         ),
         "id_card_front": PromptConfig(
             role_description="You are a strict Vietnamese CCCD (Căn Cước Công Dân) ID card data extraction engine.\nYour output will be used to extract identity information with high precision, so accuracy is critical.",
             field_definitions=f"{_CCCD_FRONT_CONTEXT}\n\n{_build_field_defs_block(IDCardFront)}",
-            user_prompt="Extract structured CCCD card data from this FRONT-SIDE image following the schema and rules above.",
+            user_prompt=f"Extract structured CCCD card data from this FRONT-SIDE image following the schema and rules above.\n\n{FEW_SHOT_ID_FRONT}",
         ),
         "id_card_back": PromptConfig(
             role_description="You are a strict Vietnamese CCCD (Căn Cước Công Dân) ID card data extraction engine.\nYour output will be used to extract identity information with high precision, so accuracy is critical.",
             field_definitions=f"{_CCCD_BACK_CONTEXT}\n\n{_build_field_defs_block(IDCardBack)}",
-            user_prompt="Extract structured CCCD card data from this BACK-SIDE image. Decode the MRZ lines if present.",
+            user_prompt=f"Extract structured CCCD card data from this BACK-SIDE image. Decode the MRZ lines if present.\n\n{FEW_SHOT_ID_BACK}",
         ),
         "general": PromptConfig(
             role_description="You are an advanced document understanding system. Your goal is to extract structured information from the provided document image with high precision.",

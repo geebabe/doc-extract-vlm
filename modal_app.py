@@ -45,9 +45,12 @@ VLLM_PORT = 8000
 MINUTES = 60
 
 vllm_image = (
-    modal.Image.debian_slim(python_version="3.11")
+    modal.Image.from_registry(
+        "nvidia/cuda:12.4.1-devel-ubuntu22.04", add_python="3.11"
+    )
+    .apt_install("git")
     .pip_install(
-        "vllm==0.9.1",
+        "vllm",
         "huggingface_hub[hf_transfer]>=0.32.0",
         "transformers>=4.49.0",
     )
