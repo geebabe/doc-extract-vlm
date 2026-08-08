@@ -115,7 +115,8 @@ def generate_field_definitions(schema_class: type[BaseModel], _prefix: str = "",
             continue
         # Optional[X] comes through as Union[X, None]
         import types
-        if origin is types.UnionType or str(origin) == "typing.Union":
+        is_union = (str(origin) == "typing.Union") or (hasattr(types, "UnionType") and origin is getattr(types, "UnionType"))
+        if is_union:
             non_none = [a for a in args if a is not type(None)]
             if non_none:
                 annotation = non_none[0]

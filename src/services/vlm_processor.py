@@ -1,3 +1,4 @@
+from __future__ import annotations
 import hashlib
 import json
 import base64
@@ -221,7 +222,7 @@ class VLLMDocumentProcessor:
 
     async def process(
         self,
-        image_source: str | bytes,
+        image_source: str | bytes | Image.Image,
         schema_class: type[BaseModel],
         route_key: str = "general",
     ) -> tuple[Optional[dict], bool]:
@@ -229,11 +230,18 @@ class VLLMDocumentProcessor:
         image_bytes: Optional[bytes] = None
         img = None
         try:
-            if isinstance(image_source, bytes):
+            from src.services.image_utils import load_images_from_bytes
+
+            if isinstance(image_source, Image.Image):
+                img = image_source.convert("RGB")
+                buf = io.BytesIO()
+                img.save(buf, format="JPEG")
+                image_bytes = buf.getvalue()
+            elif isinstance(image_source, bytes):
                 image_bytes = image_source
-                img = Image.open(io.BytesIO(image_bytes))
-                img = img.convert("RGB")
-            elif image_source.startswith("http"):
+                imgs = load_images_from_bytes(image_bytes)
+                img = imgs[0]
+            elif isinstance(image_source, str) and image_source.startswith("http"):
                 response = await self.http_client.get(image_source)
                 response.raise_for_status()
                 content_length = int(response.headers.get("content-length", 0))
@@ -242,12 +250,12 @@ class VLLMDocumentProcessor:
                 image_bytes = response.content
                 if len(image_bytes) > self._MAX_URL_BYTES:
                     raise HTTPException(status_code=400, detail=f"Image exceeds 20 MB limit.")
-                img = Image.open(io.BytesIO(image_bytes))
-                img = img.convert("RGB")
+                imgs = load_images_from_bytes(image_bytes)
+                img = imgs[0]
             else:
                 image_bytes = await asyncio.to_thread(lambda: open(image_source, "rb").read())
-                img = Image.open(io.BytesIO(image_bytes))
-                img = img.convert("RGB")
+                imgs = load_images_from_bytes(image_bytes)
+                img = imgs[0]
 
             # Preprocess image
             img = preprocess_image(img)
@@ -359,6 +367,27 @@ class VLLMDocumentProcessor:
                 logger.debug(f"Correction details: {correction_metadata.to_dict()}")
                 CORRECTION_COUNT.labels(route=route_key).inc(len(correction_metadata.corrections))
 
+            # Pass 3: Low-confidence / null crop re-prompting fallback (Max 3 retries per document)
+            try:
+                crop_retries = 0
+                for field_key, field_val in corrected_extraction.items():
+                    if crop_retries >= 3:
+                        break
+                    # Check if field has null value or low confidence but valid bbox
+                    if isinstance(field_val, dict):
+                        val = field_val.get("value")
+                        bbox = field_val.get("bounding_box")
+                        if (val is None or str(val).strip() == "") and bbox and len(bbox) == 4:
+                            logger.info(f"Pass 3: Triggering crop re-prompting for null field '{field_key}' at bbox {bbox}")
+                            recovered_val = await self.crop_reprompt_field(img, field_key, bbox)
+                            if recovered_val and recovered_val.lower() != "null":
+                                field_val["value"] = recovered_val
+                                field_val["source"] = "crop_reprompt"
+                                logger.info(f"Pass 3: Successfully recovered field '{field_key}' = {recovered_val!r}")
+                                crop_retries += 1
+            except Exception as crop_exc:
+                logger.warning(f"Pass 3 crop re-prompting encountered exception: {crop_exc}")
+
             total_duration = time.time() - total_start
             TOTAL_TIME.labels(route=route_key).observe(total_duration)
 
@@ -387,3 +416,122 @@ class VLLMDocumentProcessor:
             if isinstance(e, HTTPException):
                 raise e
             raise HTTPException(status_code=500, detail=f"VLLM inference error: {str(e)}")
+
+    def crop_image_region(
+        self,
+        img: Image.Image,
+        bbox: list[int] | tuple[int, int, int, int],
+        padding_px: int = 20,
+    ) -> Image.Image:
+        """
+        Crop image region based on normalized [0, 1000] bbox with padding.
+        """
+        xmin, ymin, xmax, ymax = bbox
+        img_w, img_h = img.size
+
+        px_xmin = int((xmin / 1000.0) * img_w)
+        px_ymin = int((ymin / 1000.0) * img_h)
+        px_xmax = int((xmax / 1000.0) * img_w)
+        px_ymax = int((ymax / 1000.0) * img_h)
+
+        crop_xmin = max(0, px_xmin - padding_px)
+        crop_ymin = max(0, px_ymin - padding_px)
+        crop_xmax = min(img_w, px_xmax + padding_px)
+        crop_ymax = min(img_h, px_ymax + padding_px)
+
+        if crop_xmax <= crop_xmin or crop_ymax <= crop_ymin:
+            return img
+
+        return img.crop((crop_xmin, crop_ymin, crop_xmax, crop_ymax))
+
+    async def crop_reprompt_field(
+        self,
+        img: Image.Image,
+        field_name: str,
+        bbox: list[int] | tuple[int, int, int, int],
+    ) -> Optional[str]:
+        """
+        Crop bounding region and re-prompt VLM with targeted zoom query.
+        """
+        cropped_img = self.crop_image_region(img, bbox, padding_px=20)
+        crop_b64 = await asyncio.to_thread(self.encode_image_base64, cropped_img)
+
+        prompt = (
+            f"You are a high-precision document OCR assistant.\n"
+            f"The image provided is a zoomed crop of a document region containing field: '{field_name}'.\n"
+            f"Please read the image crop carefully and extract the exact textual value for '{field_name}'.\n"
+            f"Return ONLY the exact text string, or 'null' if unreadable."
+        )
+
+        try:
+            async with self._vlm_semaphore:
+                response = await self.client.chat.completions.create(
+                    model=self.model_name,
+                    messages=[
+                        {
+                            "role": "user",
+                            "content": [
+                                {
+                                    "type": "image_url",
+                                    "image_url": {"url": f"data:image/jpeg;base64,{crop_b64}"}
+                                },
+                                {
+                                    "type": "text",
+                                    "text": prompt
+                                }
+                            ]
+                        }
+                    ],
+                    temperature=0.0,
+                    max_tokens=256,
+                )
+            text_out = response.choices[0].message.content
+            if text_out:
+                text_out = text_out.strip().strip('"\'')
+                if text_out.lower() in {"null", "none", "n/a", ""}:
+                    return None
+                return text_out
+            return None
+        except Exception as exc:
+            logger.warning(f"Crop re-prompt failed for field '{field_name}': {exc}")
+            return None
+
+    async def process_pdf_stream(
+        self,
+        pdf_bytes: bytes,
+        schema_class: type[BaseModel],
+        route_key: str = "general",
+    ):
+        """
+        Stream multi-page PDF extraction results page by page via an async generator.
+
+        Yields dictionaries representing progress and page-level extraction results:
+        {"event": "page_completed", "page": curr, "total": total, "fields_extracted": count, "data": page_data}
+        """
+        from src.services.image_utils import load_images_from_bytes
+
+        pages = load_images_from_bytes(pdf_bytes)
+        total_pages = len(pages)
+
+        logger.info(f"Starting multi-page streaming for PDF ({total_pages} page(s))")
+
+        for idx, page_img in enumerate(pages):
+            page_num = idx + 1
+            logger.info(f"Processing PDF page {page_num}/{total_pages}")
+            page_dict, cache_hit = await self.process(page_img, schema_class, route_key=route_key)
+
+            fields_extracted = 0
+            if page_dict:
+                for k, v in page_dict.items():
+                    if isinstance(v, dict) and v.get("value") is not None:
+                        fields_extracted += 1
+                    elif v is not None:
+                        fields_extracted += 1
+
+            yield {
+                "event": "page_completed",
+                "page": page_num,
+                "total": total_pages,
+                "fields_extracted": fields_extracted,
+                "data": page_dict,
+            }

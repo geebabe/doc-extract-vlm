@@ -71,6 +71,9 @@ async def extract_id_card_url(
     data, cache_hit = await _process_url(request, processor, IDCardExtraction, route_key="id_card")
     return IDCardResponse(success=True, data=data, metadata={"cache_hit": cache_hit})
 
+from fastapi.responses import StreamingResponse
+import json
+
 # --- General Document Endpoints ---
 
 @router.post("/others/file", response_model=GeneralDocumentResponse)
@@ -90,3 +93,73 @@ async def extract_general_url(
     """Extract information from general document image URL."""
     data, cache_hit = await _process_url(request, processor, GeneralDocumentExtraction, route_key="general")
     return GeneralDocumentResponse(success=True, data=data, metadata={"cache_hit": cache_hit})
+
+# --- Multi-Page PDF Streaming Endpoint ---
+
+@router.post("/pdf/stream")
+async def extract_pdf_stream(
+    file: UploadFile = File(...),
+    doc_type: str = "general",
+    processor: VLLMDocumentProcessor = Depends(get_vlm_processor)
+):
+    """
+    Stream page-by-page extractions for multi-page PDFs using Server-Sent Events (SSE).
+    """
+    pdf_bytes = await file.read()
+    await file.close()
+
+    schema_map = {
+        "invoice": (InvoiceExtraction, "invoice"),
+        "id_card": (IDCardExtraction, "id_card"),
+        "general": (GeneralDocumentExtraction, "general"),
+        "others": (GeneralDocumentExtraction, "general"),
+    }
+    schema_class, route_key = schema_map.get(doc_type.lower(), (GeneralDocumentExtraction, "general"))
+
+    async def event_generator():
+        async for payload in processor.process_pdf_stream(pdf_bytes, schema_class, route_key=route_key):
+            yield f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
+
+    return StreamingResponse(event_generator(), media_type="text/event-stream")
+
+# --- Dynamic Custom Schema Endpoints ---
+
+from fastapi import Form
+from src.schemas.custom import ExtractCustomURLRequest, CustomDocumentResponse, build_dynamic_pydantic_model
+
+
+@router.post("/custom/file", response_model=CustomDocumentResponse)
+async def extract_custom_file(
+    file: UploadFile = File(...),
+    custom_schema: str = Form(..., description="JSON string specifying fields/schema to extract"),
+    processor: VLLMDocumentProcessor = Depends(get_vlm_processor)
+):
+    """
+    Extract structured data using a dynamic JSON schema passed at runtime via form data.
+    """
+    try:
+        schema_dict = json.loads(custom_schema)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Invalid custom_schema: {str(exc)}")
+
+    dynamic_schema = build_dynamic_pydantic_model(schema_dict)
+    data, cache_hit = await _process_file(file, processor, dynamic_schema, route_key="general")
+    return CustomDocumentResponse(success=True, data=data, metadata={"cache_hit": cache_hit})
+
+
+@router.post("/custom/url", response_model=CustomDocumentResponse)
+async def extract_custom_url(
+    request: ExtractCustomURLRequest,
+    processor: VLLMDocumentProcessor = Depends(get_vlm_processor)
+):
+    """
+    Extract structured data using a dynamic JSON schema passed in request body.
+    """
+    dynamic_schema = build_dynamic_pydantic_model(request.schema_dict)
+    data, cache_hit = await _process_url(
+        ExtractURLRequest(url=request.url),
+        processor,
+        dynamic_schema,
+        route_key="general"
+    )
+    return CustomDocumentResponse(success=True, data=data, metadata={"cache_hit": cache_hit})
